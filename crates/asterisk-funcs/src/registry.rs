@@ -89,6 +89,15 @@ impl FuncRegistry {
         registry
     }
 
+    /// Expose every function in this registry to the dialplan engine by
+    /// registering an adapter for each one in the core `FuncRegistry`
+    /// (the one `${FUNC(args)}` substitution consults).
+    pub fn register_into_core(&self, target: &asterisk_core::FuncRegistry) {
+        for func in self.funcs.values() {
+            target.register(Arc::new(CoreFuncAdapter { inner: func.clone() }));
+        }
+    }
+
     /// Register a dialplan function.
     pub fn register(&mut self, func: Arc<dyn DialplanFunc>) {
         let name = func.name().to_string();
@@ -120,6 +129,34 @@ impl Default for FuncRegistry {
     }
 }
 
+/// Adapts a sync `DialplanFunc` to the core async `DialplanFunction` trait (read only).
+struct CoreFuncAdapter {
+    inner: Arc<dyn DialplanFunc>,
+}
+
+impl std::fmt::Debug for CoreFuncAdapter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CoreFuncAdapter({})", self.inner.name())
+    }
+}
+
+#[async_trait::async_trait]
+impl asterisk_core::pbx::DialplanFunction for CoreFuncAdapter {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    async fn read(
+        &self,
+        channel: &asterisk_core::channel::Channel,
+        args: &str,
+    ) -> Result<String, String> {
+        let mut ctx = crate::FuncContext::from_channel(channel);
+        ctx.variables = channel.variables.clone();
+        self.inner.read(&ctx, args).map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +172,17 @@ mod tests {
         assert!(registry.get("IF").is_some());
         assert!(registry.get("GLOBAL").is_some());
         assert!(registry.get("CDR").is_some());
+    }
+
+    #[test]
+    fn builtins_are_visible_to_dialplan_substitution() {
+        let core = asterisk_core::FuncRegistry::new();
+        FuncRegistry::with_builtins().register_into_core(&core);
+        assert!(core.find("LEN").is_some());
+        // Substitution consults the global registry, so register there too.
+        FuncRegistry::with_builtins().register_into_core(&asterisk_core::FUNC_REGISTRY);
+        let ch = asterisk_core::channel::Channel::new("Test/1");
+        let out = asterisk_core::pbx::substitute::substitute_variables(&ch, "${LEN(hello)}-${TOUPPER(abc)}");
+        assert_eq!(out, "5-ABC");
     }
 }
