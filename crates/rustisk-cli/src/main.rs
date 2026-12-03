@@ -2044,6 +2044,7 @@ async fn startup_sequence(config_dir: &str, dirs: &AsteriskDirs) -> Result<(), S
 
     info!("Loading dialplan functions...");
     let func_registry = asterisk_funcs::FuncRegistry::with_builtins();
+    func_registry.register_into_core(&asterisk_core::FUNC_REGISTRY);
     info!("Loaded {} dialplan functions", func_registry.count());
 
     info!("Initializing CDR engine...");

@@ -260,6 +260,7 @@ version = "0.1.0"
 dependencies = [
  "asterisk-core",
  "asterisk-types",
+ "async-trait",
  "base64",
  "rand 0.8.7",
  "tracing",
