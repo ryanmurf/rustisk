@@ -1259,6 +1259,14 @@ impl SrtpCrypto for AeadGcmSrtp {
             header_len = header_len + 4 + ext_len * 4;
         }
 
+        // The header length comes from the wire: it must leave room for the tag.
+        if header_len + tag_len > packet.len() {
+            return Err(SrtpError::PacketTooShort {
+                min: header_len + tag_len,
+                actual: packet.len(),
+            });
+        }
+
         let (packet_index, estimated_roc) = self.estimate_packet_index(seq);
 
         if !self.replay_window.check(packet_index) {
@@ -1473,6 +1481,28 @@ pub fn create_srtp_crypto(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_gcm_unprotect_rtp_rejects_header_longer_than_packet() {
+        let km = SrtpKeyMaterial::new(
+            SrtpCryptoSuite::AeadAes128Gcm,
+            vec![0x11; 16],
+            vec![0x22; 12],
+        );
+        let mut ctx = create_srtp_crypto(km).unwrap();
+
+        // (first byte, extension length): CSRC list past the end, CSRC list
+        // overlapping the auth tag, extension past the end.
+        for (first, ext_words) in [(0x8Fu8, 0u8), (0x81, 0), (0x90, 0xFF)] {
+            let mut pkt = vec![0u8; 28];
+            pkt[0] = first;
+            pkt[15] = ext_words;
+            assert!(matches!(
+                ctx.unprotect_rtp(&mut pkt),
+                Err(SrtpError::PacketTooShort { .. })
+            ));
+        }
+    }
 
     // -----------------------------------------------------------------------
     // Crypto suite property tests
