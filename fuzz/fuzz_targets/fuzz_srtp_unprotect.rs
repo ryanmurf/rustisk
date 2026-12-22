@@ -11,20 +11,29 @@ use std::sync::{LazyLock, Mutex};
 
 use asterisk_sip::srtp::{create_srtp_crypto, SrtpCrypto, SrtpCryptoSuite, SrtpKeyMaterial};
 
-// A fixed, non-secret test key (16-byte key + 14-byte salt for AES_CM_128).
-static CTX: LazyLock<Mutex<Box<dyn SrtpCrypto>>> = LazyLock::new(|| {
+// Fixed, non-secret test keys: one context per backend (AES-CM and AES-GCM).
+fn ctx(suite: SrtpCryptoSuite) -> Mutex<Box<dyn SrtpCrypto>> {
     let km = SrtpKeyMaterial::new(
-        SrtpCryptoSuite::AesCm128HmacSha1_80,
-        vec![0x11; 16],
-        vec![0x22; 14],
+        suite,
+        vec![0x11; suite.key_length()],
+        vec![0x22; suite.salt_length()],
     );
     Mutex::new(create_srtp_crypto(km).expect("build srtp ctx"))
+}
+
+static CTXS: LazyLock<[Mutex<Box<dyn SrtpCrypto>>; 2]> = LazyLock::new(|| {
+    [
+        ctx(SrtpCryptoSuite::AesCm128HmacSha1_80),
+        ctx(SrtpCryptoSuite::AeadAes128Gcm),
+    ]
 });
 
 fuzz_target!(|data: &[u8]| {
-    let mut ctx = CTX.lock().unwrap();
-    let mut pkt = data.to_vec();
-    let _ = ctx.unprotect_rtp(&mut pkt);
-    let mut pkt2 = data.to_vec();
-    let _ = ctx.unprotect_rtcp(&mut pkt2);
+    for ctx in CTXS.iter() {
+        let mut ctx = ctx.lock().unwrap();
+        let mut pkt = data.to_vec();
+        let _ = ctx.unprotect_rtp(&mut pkt);
+        let mut pkt2 = data.to_vec();
+        let _ = ctx.unprotect_rtcp(&mut pkt2);
+    }
 });
